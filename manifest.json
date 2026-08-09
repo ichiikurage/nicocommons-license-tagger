@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "ニコニ・コモンズ ライセンスコード付与拡張",
+  "version": "1.0.0",
+  "description": "ニコニ・コモンズの同意ページを解析してライセンス条件からコードを生成し、ダウンロードされるファイル名に自動付与します。",
+
+  "permissions": [
+    "downloads",
+    "storage"
+  ],
+
+  "host_permissions": [
+    "https://commons.nicovideo.jp/*"
+  ],
+
+  "background": {
+    "service_worker": "background.js"
+  },
+
+  "content_scripts": [
+    {
+      "matches": ["https://commons.nicovideo.jp/works/agreement/nc*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
