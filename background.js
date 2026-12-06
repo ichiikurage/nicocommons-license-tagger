@@ -168,6 +168,19 @@ chrome.runtime.onMessage.addListener(
           );
         }
 
+        // 作品名・作者名は任意。文字列でなければ無視する。
+        const title =
+          typeof message.title === 'string' &&
+          message.title.trim()
+            ? message.title.trim().slice(0, 200)
+            : null;
+
+        const author =
+          typeof message.author === 'string' &&
+          message.author.trim()
+            ? message.author.trim().slice(0, 200)
+            : null;
+
         /**
          * message.pageUrlだけを信用せず、
          * sender.tab.urlも同時に確認する。
@@ -197,6 +210,8 @@ chrome.runtime.onMessage.addListener(
 
         map[workId] = {
           licenseCode,
+          title,
+          author,
           pageUrl,
           timestamp: Date.now(),
         };
@@ -458,7 +473,78 @@ function extractWorkIdFromReferrer(
 }
 
 /**
- * ダウンロード対象に対応するライセンスコードを取得。
+ * ファイル名に使える形へ整える。
+ *
+ * 禁止文字の置換に加えて、前後の空白と末尾のドットを取り除く。
+ */
+function sanitizeNamePart(text, maxLength) {
+  return sanitizeForFilename(text)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '')
+    .slice(0, maxLength);
+}
+
+/**
+ * 標準形式のファイル名を組み立てる。
+ *
+ * {素材ID}_{作品名}@{作者名}_[ライセンスコード].{拡張子}
+ * 作者名が無ければ @{作者名} は付けない。
+ * 元のファイル名からは拡張子だけを引き継ぐ。
+ */
+function buildStandardFilename(
+  filename,
+  workId,
+  entry
+) {
+  const lastSlash = Math.max(
+    filename.lastIndexOf('/'),
+    filename.lastIndexOf('\\')
+  );
+
+  const dir =
+    lastSlash >= 0
+      ? filename.slice(0, lastSlash + 1)
+      : '';
+
+  const base =
+    lastSlash >= 0
+      ? filename.slice(lastSlash + 1)
+      : filename;
+
+  if (!base) {
+    return filename;
+  }
+
+  const lastDot = base.lastIndexOf('.');
+
+  const ext =
+    lastDot > 0 && lastDot < base.length - 1
+      ? base.slice(lastDot)
+      : '';
+
+  const title = sanitizeNamePart(entry.title, 60);
+
+  if (!title) {
+    return filename;
+  }
+
+  let newBase = `${workId}_${title}`;
+
+  if (entry.author) {
+    const author = sanitizeNamePart(entry.author, 40);
+    if (author) {
+      newBase += `@${author}`;
+    }
+  }
+
+  newBase += `_${entry.licenseCode}`;
+
+  return dir + newBase + ext;
+}
+
+/**
+ * ダウンロード対象に対応するライセンス情報を取得。
  *
  * 重要：
  *
@@ -466,8 +552,10 @@ function extractWorkIdFromReferrer(
  *
  * 素材IDを取得できない場合のみ、同意ページをreferrerとする
  * フォールバックを使用する。
+ *
+ * 戻り値は { workId, entry } 。見つからなければnull。
  */
-async function findLicenseCodeForDownload(
+async function findEntryForDownload(
   downloadItem
 ) {
   let map =
@@ -507,7 +595,7 @@ async function findLicenseCodeForDownload(
       map[workId].licenseCode
     )
   ) {
-    return map[workId].licenseCode;
+    return { workId, entry: map[workId] };
   }
 
   // ------------------------------------------------------------
@@ -526,7 +614,10 @@ async function findLicenseCodeForDownload(
       map[referrerWorkId].licenseCode
     )
   ) {
-    return map[referrerWorkId].licenseCode;
+    return {
+      workId: referrerWorkId,
+      entry: map[referrerWorkId],
+    };
   }
 
   return null;
@@ -539,23 +630,20 @@ chrome.downloads.onDeterminingFilename.addListener(
   (downloadItem, suggest) => {
     (async () => {
       try {
-        const licenseCode =
-          await findLicenseCodeForDownload(
+        const found =
+          await findEntryForDownload(
             downloadItem
           );
 
-        if (!licenseCode) {
+        if (!found) {
           // 対応するライセンス情報がなければ
           // Chrome本来のファイル名を使用
           suggest();
           return;
         }
 
-        const newFilename =
-          insertLicenseCodeIntoFilename(
-            downloadItem.filename,
-            licenseCode
-          );
+        const { workId, entry } = found;
+        const licenseCode = entry.licenseCode;
 
         // 既に同じコードが付いている場合は
         // 二重付与しない。
@@ -567,6 +655,19 @@ chrome.downloads.onDeterminingFilename.addListener(
           suggest();
           return;
         }
+
+        // 作品名が取れている場合は標準形式の名前にする。
+        // 取れていない場合は従来通りコードの付与のみ。
+        const newFilename = entry.title
+          ? buildStandardFilename(
+              downloadItem.filename,
+              workId,
+              entry
+            )
+          : insertLicenseCodeIntoFilename(
+              downloadItem.filename,
+              licenseCode
+            );
 
         suggest({
           filename: newFilename,

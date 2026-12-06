@@ -215,6 +215,31 @@
   }
 
   /**
+   * 対象素材のカードから作品名と作者名を取得。
+   *
+   * 利用許諾ページ上部の「対象素材」カード内に
+   * <p class="title">作品名</p> と
+   * <span class="userName">作者名</span> がある。
+   * 見つからない場合はnullを返し、呼び出し側は
+   * ライセンスコードのみの従来動作にフォールバックする。
+   */
+  function parseMaterialMeta() {
+    const titleEl = document.querySelector(
+      '.targetMaterial .title'
+    );
+    const authorEl = document.querySelector(
+      '.targetMaterial .userName'
+    );
+
+    const title =
+      (titleEl?.textContent || '').trim() || null;
+    const author =
+      (authorEl?.textContent || '').trim() || null;
+
+    return { title, author };
+  }
+
+  /**
    * 現在のURLから素材IDを取得。
    */
   function getWorkId() {
@@ -262,28 +287,39 @@
       return;
     }
 
+    const meta = parseMaterialMeta();
+
+    // コードだけでなく作品名・作者名の変化も再送対象にする
+    const sentKey = [
+      licenseCode,
+      meta.title ?? '',
+      meta.author ?? '',
+    ].join('|');
+
     // 正常送信済み
-    if (licenseCode === lastSentCode) {
+    if (sentKey === lastSentCode) {
       return;
     }
 
     // 同じ内容を現在送信中
-    if (licenseCode === sendingCode) {
+    if (sentKey === sendingCode) {
       return;
     }
 
-    sendingCode = licenseCode;
+    sendingCode = sentKey;
 
     try {
       await chrome.runtime.sendMessage({
         type: 'NICO_COMMONS_LICENSE_INFO',
         workId,
         licenseCode,
+        title: meta.title,
+        author: meta.author,
         pageUrl: location.href,
       });
 
       // 送信成功後にのみキャッシュを更新
-      lastSentCode = licenseCode;
+      lastSentCode = sentKey;
 
     } catch (error) {
       // 送信失敗時は再試行できるようにする
